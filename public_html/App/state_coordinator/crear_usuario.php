@@ -40,12 +40,19 @@ if (isset($_GET['ajax_geo'])) {
         if ($action === 'get_regiones') {
             $estado = $_GET['estado'] ?? '';
             // Leemos de la tabla correcta y verificamos si ya tienen coordinador
-            $stmt = $pdo->prepare("SELECT id, nombre, coordinador_id FROM regiones_estatales WHERE estado = ? ORDER BY nombre ASC");
+            $stmt = $pdo->prepare("SELECT r.id, r.nombre, r.coordinador_id,
+                        (SELECT COUNT(*) FROM coordinador_regional cr
+                          WHERE cr.region = r.id
+                            AND COALESCE(cr.es_espejo, 0) = 0
+                            AND COALESCE(cr.estatus, 'activo') = 'activo') AS ocupantes_reales
+                     FROM regiones_estatales r WHERE r.estado = ? ORDER BY r.nombre ASC");
             $stmt->execute([$estado]);
             $regiones = $stmt->fetchAll(PDO::FETCH_ASSOC);
             
             foreach($regiones as &$r) {
-                $r['is_ocupada'] = !empty($r['coordinador_id']);
+                // FIX: ocupada solo si existe un Coord. Regional (no espejo) activo ligado a la región.
+                // coordinador_id puede traer IDs de otras tablas (selector de Zonas mezcla tablas).
+                $r['is_ocupada'] = ((int)$r['ocupantes_reales']) > 0;
             }
             echo json_encode(['success' => true, 'regiones' => $regiones]);
             exit;
@@ -53,12 +60,19 @@ if (isset($_GET['ajax_geo'])) {
         
         if ($action === 'get_zonas') {
             $region_id = (int)($_GET['region_id'] ?? 0);
-            $stmt = $pdo->prepare("SELECT id, nombre, clave, coordinador_id FROM zonas_estatales WHERE estructura_id = ? ORDER BY nombre ASC");
+            $stmt = $pdo->prepare("SELECT z.id, z.nombre, z.clave, z.coordinador_id,
+                        (SELECT COUNT(*) FROM coordinador_zona cz
+                          WHERE (cz.zona = z.id
+                                 OR (CAST(cz.zona AS CHAR) = z.nombre AND cz.region = z.estructura_id))
+                            AND COALESCE(cz.estatus, 'activo') = 'activo') AS ocupantes_reales
+                     FROM zonas_estatales z WHERE z.estructura_id = ? ORDER BY z.nombre ASC");
             $stmt->execute([$region_id]);
             $zonas = $stmt->fetchAll(PDO::FETCH_ASSOC);
             
             foreach($zonas as &$z) {
-                $z['is_ocupada'] = !empty($z['coordinador_id']);
+                // FIX: ocupada solo si existe un Coord. de Zona activo ligado a la zona.
+                // coordinador_id puede traer IDs de otras tablas (selector de Zonas mezcla tablas).
+                $z['is_ocupada'] = ((int)$z['ocupantes_reales']) > 0;
             }
             echo json_encode(['success' => true, 'zonas' => $zonas]);
             exit;

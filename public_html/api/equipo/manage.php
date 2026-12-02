@@ -602,6 +602,19 @@ try {
 
                 $params = array_merge($params, $passwordParams);
                 $db->prepare($sql)->execute($params);
+
+                // FIX: mantener zonas_estatales.coordinador_id en sincronía con
+                // la zona real del Coord. de Zona (al moverlo de zona, la zona
+                // anterior quedaba marcada "con responsable").
+                if ($tablaActual === 'coordinador_zona') {
+                    $nuevaZona = (int)($zona_id ?? 0);
+                    $db->prepare("UPDATE zonas_estatales SET coordinador_id = NULL WHERE coordinador_id = ? AND id <> ?")
+                       ->execute([(int)$userId, $nuevaZona]);
+                    if ($nuevaZona > 0) {
+                        $db->prepare("UPDATE zonas_estatales SET coordinador_id = ? WHERE id = ?")
+                           ->execute([(int)$userId, $nuevaZona]);
+                    }
+                }
             }
 
             echo json_encode(['success' => true, 'message' => 'Usuario actualizado exitosamente']);
@@ -626,6 +639,19 @@ try {
                 throw new Exception("Violación de Seguridad: ese registro no pertenece a tu área de cobertura.");
             }
             
+            // FIX: liberar la zona del Coord. de Zona eliminado; antes su ID
+            // se quedaba en zonas_estatales.coordinador_id y la zona seguía
+            // apareciendo "con responsable" (caso Z1 CENTRAL / Z2 BACA).
+            if ($tabla === 'coordinador_zona') {
+                $stmtZ = $db->prepare("SELECT zona FROM coordinador_zona WHERE id = ?");
+                $stmtZ->execute([(int)$userId]);
+                $zonaDel = (int)($stmtZ->fetchColumn() ?: 0);
+                if ($zonaDel > 0) {
+                    $db->prepare("UPDATE zonas_estatales SET coordinador_id = NULL WHERE id = ? AND coordinador_id = ?")
+                       ->execute([$zonaDel, (int)$userId]);
+                }
+            }
+
             $stmt = $db->prepare("DELETE FROM `$tabla` WHERE id = :id");
             $result = $stmt->execute([':id' => $userId]);
             echo json_encode(['success' => $result]);
